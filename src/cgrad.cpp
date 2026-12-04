@@ -1,6 +1,8 @@
+#include <fstream>
 #include <getopt.h>
 #include <mpi.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdio>
@@ -9,6 +11,9 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+
+#include "mmio.hpp"
 
 namespace {
 
@@ -103,18 +108,50 @@ std::expected<cli_options, int> parse_args(int argc, char** argv, bool verbose) 
     return opts;
 }
 
+// Rows [begin, end) owned by `rank`, aligned to whole block rows.
+std::pair<size_t, size_t> partition(size_t nrows, size_t block_size, size_t rank, size_t nproc) {
+    const size_t nblocks = (nrows + block_size - 1) / block_size;  // round up: partial last block counts
+    const size_t blocks_per_rank = nblocks / nproc;
+    const size_t remainder = nblocks % nproc;  // the first `remainder` ranks get one more block row
+
+    // ranks before us own `blocks_per_rank` each, plus one extra for each of them below `remainder`
+    const size_t block_begin = rank * blocks_per_rank + std::min(rank, remainder);
+    const size_t block_end = block_begin + blocks_per_rank + (rank < remainder ? 1 : 0);
+    // n=5, b=1, nproc=3:
+    // rank 0 => [0, 2[
+    // rank 1 => [2, 4[
+    // rank 2 => [4, 5[
+
+    // convert to rows; clamp because the last block may be partial
+    return {std::min(block_begin * block_size, nrows),
+            std::min(block_end * block_size, nrows)};
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
 
     int rank = 0;
+    int nproc = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &nproc);
 
     auto opts = parse_args(argc, argv, rank == 0);
     if (!opts) {
         MPI_Finalize();
         return opts.error();
+    }
+
+    std::ifstream file(opts->matrix_path);
+    cgrad::mm_parser parser(file);
+    auto [begin, end] = partition(parser.rows(), opts->block_size,
+                                  static_cast<size_t>(rank), static_cast<size_t>(nproc));
+    auto entries = parser.entries(begin, end);
+
+    std::println("==> rank {}", rank);
+    for (auto& entry : entries) {
+        std::println("row={} col={} val={:.3g}", entry.row, entry.col, entry.value);
     }
 
     MPI_Finalize();
