@@ -1,0 +1,137 @@
+#!/bin/bash
+#PBS -N cgrad-bench
+#PBS -l select=4:ncpus=128:mpiprocs=128
+#PBS -l walltime=04:00:00
+#PBS -j oe
+##PBS -q <queue>
+##PBS -A <project>
+
+# Benchmark of the distributed conjugate gradient solver.
+#
+# For every matrix in DATA_DIR (*.mtx), runs the solver over every
+# combination of node count, MPI ranks per node and block size, REPS times
+# each, and collects the results in one CSV file.
+#
+# Submit from the repository root, after building build/src/cgrad on the
+# cluster:
+#
+#   qsub scripts/benchmark.pbs
+#
+# The sweep can be narrowed without editing this file, e.g.:
+#
+#   qsub -v NODES="1 2",RANKS_PER_NODE="64 128",BLOCK_SIZES="4" scripts/benchmark.pbs
+#
+# Assumes Open MPI (for the mpirun options). Results go to
+# results/<job id>/results.csv, with one log per run next to it.
+
+set -uo pipefail
+
+# --- modules -----------------------------------------------------------------
+module load openmpi
+module load openblas
+
+# --- configuration (override with qsub -v NAME=value) ------------------------
+
+BIN=${BIN:-build/src/cgrad}
+DATA_DIR=${DATA_DIR:-data}
+NODES=${NODES:-"1 2 3 4"}
+RANKS_PER_NODE=${RANKS_PER_NODE:-"1 2 4 8 16 32 64 128"}
+BLOCK_SIZES=${BLOCK_SIZES:-"1 2 4 8 16"}
+REPS=${REPS:-3}
+MAX_ITER=${MAX_ITER:-10000}
+TOL=${TOL:-1e-8}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}  # seconds; a hung run must not eat the walltime
+CORES_PER_NODE=${CORES_PER_NODE:-128}
+
+# --- environment ------------------------------------------------------------
+
+cd "${PBS_O_WORKDIR:?not running under PBS}" || exit 1
+
+# Cluster specific: load the same compiler, MPI and OpenBLAS used to build.
+# module load gcc openmpi openblas
+
+# One BLAS thread per rank: parallelism comes from MPI ranks only. Without
+# this, every rank starts one OpenBLAS thread per core and they compete.
+export OPENBLAS_NUM_THREADS=1
+export OMP_NUM_THREADS=1
+
+if [[ ! -x $BIN ]]; then
+    echo "error: $BIN not found or not executable; build it first" >&2
+    exit 1
+fi
+shopt -s nullglob
+matrices=("$DATA_DIR"/*.mtx)
+if (( ${#matrices[@]} == 0 )); then
+    echo "error: no .mtx files in $DATA_DIR" >&2
+    exit 1
+fi
+
+# The nodes allocated to this job, one per line.
+mapfile -t hosts < <(sort -u "$PBS_NODEFILE")
+
+out_dir=results/${PBS_JOBID%%.*}
+mkdir -p "$out_dir/logs"
+csv=$out_dir/results.csv
+echo "matrix,n,nnz,nodes,ranks_per_node,ranks,block_size,rep,status,converged,iterations,residual,error,time_s" > "$csv"
+
+# Record what was run, for reproducibility.
+{
+    echo "date: $(date --iso-8601=seconds)"
+    echo "commit: $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "hosts: ${hosts[*]}"
+    echo "NODES=$NODES RANKS_PER_NODE=$RANKS_PER_NODE BLOCK_SIZES=$BLOCK_SIZES"
+    echo "REPS=$REPS MAX_ITER=$MAX_ITER TOL=$TOL"
+    mpirun --version | head -n 1
+} > "$out_dir/info.txt"
+
+# --- sweep ------------------------------------------------------------------
+
+# Value after "<label>:" in a run log, field `field` (1 = first word after it).
+field() {
+    awk -v label="$1:" -v f="$2" '$1 == label { print $(f + 1); exit }' "$3"
+}
+
+for mtx in "${matrices[@]}"; do
+    name=$(basename "$mtx" .mtx)
+    for nodes in $NODES; do
+        if (( nodes > ${#hosts[@]} )); then
+            echo "skipping $nodes nodes: only ${#hosts[@]} allocated" >&2
+            continue
+        fi
+        # first `nodes` hosts, each offering all its cores as slots
+        host_list=$(printf "%s:$CORES_PER_NODE\n" "${hosts[@]:0:nodes}" | paste -sd,)
+
+        for rpn in $RANKS_PER_NODE; do
+            ranks=$(( nodes * rpn ))
+            for b in $BLOCK_SIZES; do
+                for rep in $(seq 1 "$REPS"); do
+                    log=$out_dir/logs/${name}_N${nodes}_R${rpn}_b${b}_rep${rep}.log
+                    echo "$name: nodes=$nodes ranks/node=$rpn block=$b rep=$rep"
+
+                    timeout "$RUN_TIMEOUT" \
+                        mpirun -np "$ranks" --host "$host_list" \
+                            --map-by "ppr:${rpn}:node" --bind-to core \
+                            -x OPENBLAS_NUM_THREADS -x OMP_NUM_THREADS \
+                            "$BIN" -b "$b" -n "$MAX_ITER" -t "$TOL" "$mtx" \
+                        > "$log" 2>&1
+                    code=$?
+
+                    # exit codes: 0 converged, 2 not converged, 124 timeout, else error
+                    case $code in
+                        0 | 2) status=ok ;;
+                        124) status=timeout ;;
+                        *) status=error ;;
+                    esac
+
+                    # "matrix:     path (2500 x 2500, 7400 stored entries)"
+                    n=$(sed -nE 's/^matrix:.*\(([0-9]+) x.*/\1/p' "$log")
+                    nnz=$(sed -nE 's/^matrix:.*, ([0-9]+) stored entries\)/\1/p' "$log")
+
+                    echo "$name,$n,$nnz,$nodes,$rpn,$ranks,$b,$rep,$status,$(field converged 1 "$log"),$(field converged 3 "$log"),$(field residual 1 "$log"),$(field error 1 "$log"),$(field time 1 "$log")" >> "$csv"
+                done
+            done
+        done
+    done
+done
+
+echo "done: $csv"
