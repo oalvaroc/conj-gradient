@@ -66,12 +66,9 @@ sparse_matrix::sparse_matrix(const std::vector<cgrad::mm_entry>& entries,
     }
 }
 
-}  // namespace cgrad
-
-
-double cgrad::mpi_dot(const std::span<double> r_local,
-                      const std::span<double> s_local,
-                      MPI_Comm comm) {
+double mpi_dot(const std::span<double> r_local,
+               const std::span<double> s_local,
+               MPI_Comm comm) {
     assert(r_local.size() == s_local.size());
 
     double local_dot = cblas_ddot(r_local.size(), r_local.data(), 1, s_local.data(), 1);
@@ -81,3 +78,5 @@ double cgrad::mpi_dot(const std::span<double> r_local,
 
     return global_dot;
 }
+
+}  // namespace cgrad
