@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mmio.hpp"
+#include <cstddef>
 #include <span>
 #include <vector>
 
@@ -10,8 +12,56 @@ namespace cgrad {
 template <typename T>
 using vec = std::vector<T>;
 
-template <typename T>
-class sparse_matrix {};
+// A rank's block of rows [row_begin, row_end) of a sparse matrix, stored in
+// Blocked-ELL format:
+// (https://docs.nvidia.com/cuda/archive/12.2.0/cusparse/storage-formats.html#blocked-ellpack-blocked-ell)
+//
+// - Rows are split into block rows of `block_size` rows; the last one is
+//   padded with zero rows if needed.
+// - Every block row stores the same number of dense block_size x block_size
+//   blocks, `blocks_per_row`: the most any block row needs. Block rows with
+//   fewer non-zero blocks are padded.
+// - col_ind() holds, for every (block row, slot), the global block column of
+//   the block in that slot, or `padding` for a padded slot. Slots are sorted
+//   by block column. Size: block_rows() * blocks_per_row().
+// - values() is a dense, row-major matrix of padded_rows() x ell_cols(), where
+//   ell_cols() = blocks_per_row() * block_size. The block in slot k of block
+//   row i is the submatrix starting at row i * block_size, column
+//   k * block_size, with leading dimension ell_cols(). Padded slots are zero.
+//
+// Rows are local (0 is row_begin), columns are global.
+class sparse_matrix {
+public:
+    static constexpr size_t padding = static_cast<size_t>(-1);
+
+    // `entries` must have rows in [row_begin, row_end) and columns in
+    // [0, ncols), with global 0-based indices. Duplicate entries are summed.
+    sparse_matrix(const std::vector<mm_entry>& entries,
+                  size_t row_begin,
+                  size_t row_end,
+                  size_t ncols,
+                  size_t block_size);
+
+    size_t rows() const { return rows_; }  // local rows, without padding
+    size_t cols() const { return cols_; }  // global columns
+    size_t block_size() const { return block_size_; }
+    size_t block_rows() const { return block_rows_; }
+    size_t blocks_per_row() const { return blocks_per_row_; }
+    size_t padded_rows() const { return block_rows_ * block_size_; }
+    size_t ell_cols() const { return blocks_per_row_ * block_size_; }
+
+    std::span<const size_t> col_ind() const { return col_ind_; }
+    std::span<const double> values() const { return values_; }
+
+private:
+    size_t rows_;
+    size_t cols_;
+    size_t block_size_;
+    size_t block_rows_;
+    size_t blocks_per_row_ = 0;
+    std::vector<size_t> col_ind_;
+    std::vector<double> values_;
+};
 
 double mpi_dot(const std::span<double> r_local, const std::span<double> s_local, MPI_Comm comm);
 
