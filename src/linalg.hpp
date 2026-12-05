@@ -67,6 +67,8 @@ private:
     std::vector<double> values_;
 };
 
-double mpi_dot(const std::span<double> r_local, const std::span<double> s_local, MPI_Comm comm);
+// Dot product of two partial vectors: each rank passes its own rows, every
+// rank gets the global result.
+double mpi_dot(std::span<const double> r_local, std::span<const double> s_local, MPI_Comm comm);
 
 }  // namespace cgrad

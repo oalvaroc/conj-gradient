@@ -85,8 +85,8 @@ sparse_matrix::sparse_matrix(const std::vector<cgrad::mm_entry>& entries,
     }
 }
 
-double mpi_dot(const std::span<double> r_local,
-               const std::span<double> s_local,
+double mpi_dot(std::span<const double> r_local,
+               std::span<const double> s_local,
                MPI_Comm comm) {
     assert(r_local.size() == s_local.size());
 
