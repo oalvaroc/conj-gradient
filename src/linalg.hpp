@@ -46,18 +46,23 @@ public:
                   size_t ncols,
                   size_t block_size);
 
+    size_t row_begin() const { return row_begin_; }  // first (global) row owned
     size_t rows() const { return rows_; }  // local rows, without padding
     size_t cols() const { return cols_; }  // global columns
     size_t block_size() const { return block_size_; }
     size_t block_rows() const { return block_rows_; }
     size_t blocks_per_row() const { return blocks_per_row_; }
     size_t padded_rows() const { return block_rows_ * block_size_; }
+    // columns rounded up to whole blocks: the length a vector multiplied by
+    // this matrix must have, so the last (partial) block column stays in bounds
+    size_t padded_cols() const { return (cols_ + block_size_ - 1) / block_size_ * block_size_; }
     size_t ell_cols() const { return blocks_per_row_ * block_size_; }
 
     std::span<const size_t> col_ind() const { return col_ind_; }
     std::span<const double> values() const { return values_; }
 
 private:
+    size_t row_begin_;
     size_t rows_;
     size_t cols_;
     size_t block_size_;
@@ -70,5 +75,10 @@ private:
 // Dot product of two partial vectors: each rank passes its own rows, every
 // rank gets the global result.
 double mpi_dot(std::span<const double> r_local, std::span<const double> s_local, MPI_Comm comm);
+
+// out_local = a_local * v_full, for this rank's rows only. No communication.
+// v_full must have a_local.padded_cols() elements (zeros past cols());
+// out_local must have a_local.rows() elements and must not overlap v_full.
+void matvec(const sparse_matrix& a_local, std::span<const double> v_full, std::span<double> out_local);
 
 }  // namespace cgrad

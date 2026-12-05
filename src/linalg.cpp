@@ -40,7 +40,8 @@ sparse_matrix::sparse_matrix(const std::vector<cgrad::mm_entry>& entries,
                              size_t row_end,
                              size_t ncols,
                              size_t block_size)
-    : rows_(row_end - row_begin),
+    : row_begin_(row_begin),
+      rows_(row_end - row_begin),
       cols_(ncols),
       block_size_(block_size),
       block_rows_(block_size == 0 ? 0 : (rows_ + block_size - 1) / block_size) {
@@ -96,6 +97,38 @@ double mpi_dot(std::span<const double> r_local,
     MPI_Allreduce(&local_dot, &global_dot, 1, MPI_DOUBLE, MPI_SUM, comm);
 
     return global_dot;
+}
+
+void matvec(const sparse_matrix& a_local, std::span<const double> v_full, std::span<double> out_local) {
+    assert(v_full.size() == a_local.padded_cols());
+    assert(out_local.size() == a_local.rows());
+
+    const size_t b = a_local.block_size();
+    const size_t ell_cols = a_local.ell_cols();
+    const auto col_ind = a_local.col_ind();
+    const auto values = a_local.values();
+
+    std::ranges::fill(out_local, 0.0);
+    for (size_t i = 0; i < a_local.block_rows(); i++) {
+        // the last block row may be partial: compute only its real rows, so
+        // the padding rows are never written to out_local
+        const size_t nrows = std::min(b, a_local.rows() - i * b);
+        double* y = out_local.data() + i * b;
+
+        for (size_t k = 0; k < a_local.blocks_per_row(); k++) {
+            const size_t block_col = col_ind[i * a_local.blocks_per_row() + k];
+            if (block_col == sparse_matrix::padding) {
+                continue;
+            }
+            // the block is a submatrix of `values`: lda = ell_cols skips the
+            // other blocks of the block row, so BLAS uses it in place
+            const double* block = values.data() + i * b * ell_cols + k * b;
+            const double* x = v_full.data() + block_col * b;
+
+            // y += block * x
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, nrows, b, 1.0, block, ell_cols, x, 1, 1.0, y, 1);
+        }
+    }
 }
 
 }  // namespace cgrad
