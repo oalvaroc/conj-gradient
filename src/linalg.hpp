@@ -81,4 +81,9 @@ double mpi_dot(std::span<const double> r_local, std::span<const double> s_local,
 // out_local must have a_local.rows() elements and must not overlap v_full.
 void matvec(const sparse_matrix& a_local, std::span<const double> v_full, std::span<double> out_local);
 
+// v is a full vector of v.size() rows, in which every rank has filled in only
+// its own rows, as given by partition(v.size(), block_size, ...). Fills in
+// all the other rows, so every rank ends up with the complete vector.
+void mpi_allgather_rows(std::span<double> v, size_t block_size, MPI_Comm comm);
+
 }  // namespace cgrad

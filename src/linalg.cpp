@@ -131,4 +131,26 @@ void matvec(const sparse_matrix& a_local, std::span<const double> v_full, std::s
     }
 }
 
+void mpi_allgather_rows(std::span<double> v, size_t block_size, MPI_Comm comm) {
+    int rank = 0;
+    int nproc = 1;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &nproc);
+
+    // how many rows each rank owns, and where they start: the same ranges
+    // used to split the matrix
+    std::vector<int> counts(nproc);
+    std::vector<int> displs(nproc);
+    for (int r = 0; r < nproc; r++) {
+        auto [begin, end] = partition(v.size(), block_size, r, nproc);
+        counts[r] = static_cast<int>(end - begin);
+        displs[r] = static_cast<int>(begin);
+    }
+
+    // MPI_IN_PLACE: each rank's rows are already in place in `v`, so there is
+    // no separate send buffer
+    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL,
+                   v.data(), counts.data(), displs.data(), MPI_DOUBLE, comm);
+}
+
 }  // namespace cgrad
