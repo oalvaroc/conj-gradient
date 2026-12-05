@@ -3,6 +3,7 @@
 #include "linalg.hpp"
 
 #include <cstddef>
+#include <vector>
 
 #include <mpi.h>
 
@@ -24,8 +25,8 @@ struct solve_info {
 // Throws std::runtime_error, on every rank at once, if the matrix turns out
 // not to be positive definite.
 solve_info conjugate_gradient(const sparse_matrix& a,
-                              const vec<double>& b,
-                              vec<double>& out,
+                              const std::vector<double>& b,
+                              std::vector<double>& out,
                               size_t niter,
                               double epsilon,
                               MPI_Comm comm);

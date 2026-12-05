@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <span>
 #include <stdexcept>
+#include <vector>
 
 #include <cblas.h>
 #include <mpi.h>
@@ -18,8 +19,8 @@
 // Communication per iteration: two allreduces (the dot products) and one
 // allgather (to make p full again). After the loop: one allgather of x.
 cgrad::solve_info cgrad::conjugate_gradient(const cgrad::sparse_matrix& a,
-                                            const cgrad::vec<double>& b,
-                                            cgrad::vec<double>& out,
+                                            const std::vector<double>& b,
+                                            std::vector<double>& out,
                                             size_t niter,
                                             double epsilon,
                                             MPI_Comm comm) {
@@ -40,16 +41,16 @@ cgrad::solve_info cgrad::conjugate_gradient(const cgrad::sparse_matrix& a,
         return {.steps = 0, .residual = 0.0, .converged = true};  // x = 0 is exact
     }
 
-    vec<double> r(b.begin() + begin, b.begin() + begin + m);
+    std::vector<double> r(b.begin() + begin, b.begin() + begin + m);
 
     // p0 = r0 = b, which every rank already has in full: no gather needed.
     // p is padded to whole blocks (zeros at the end) for the matvec.
-    vec<double> p(a.padded_cols(), 0.0);
+    std::vector<double> p(a.padded_cols(), 0.0);
     std::ranges::copy(b, p.begin());
     std::span<double> p_full(p.data(), n);   // the real rows, without padding
     std::span<double> p_own(p.data() + begin, m);
 
-    vec<double> ap(m);
+    std::vector<double> ap(m);
 
     double r2 = mpi_dot(r, r, comm);
     size_t iter = 0;

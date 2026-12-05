@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "linalg.hpp"
 #include "mmio.hpp"
@@ -131,14 +132,14 @@ int run(const cli_options& opts, int rank, int nproc) {
     const cgrad::sparse_matrix a(parser.entries(begin, end), begin, end, n, opts.block_size);
 
     // b = A * x*, computed with the same distributed matvec as the solver
-    cgrad::vec<double> x_star(a.padded_cols(), 0.0);
+    std::vector<double> x_star(a.padded_cols(), 0.0);
     std::fill_n(x_star.begin(), n, 1.0);
-    cgrad::vec<double> b(n);
+    std::vector<double> b(n);
     cgrad::matvec(a, x_star, std::span(b).subspan(begin, end - begin));
     cgrad::mpi_allgather_rows(b, opts.block_size, MPI_COMM_WORLD);
 
     // solve, timed: start together, and the solve takes as long as the slowest rank
-    cgrad::vec<double> x(n);
+    std::vector<double> x(n);
     MPI_Barrier(MPI_COMM_WORLD);
     const double start = MPI_Wtime();
     const auto info = cgrad::conjugate_gradient(a, b, x, opts.max_iter, opts.tol, MPI_COMM_WORLD);
