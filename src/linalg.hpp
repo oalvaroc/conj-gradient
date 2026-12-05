@@ -3,6 +3,7 @@
 #include "mmio.hpp"
 #include <cstddef>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <mpi.h>
@@ -11,6 +12,9 @@ namespace cgrad {
 
 template <typename T>
 using vec = std::vector<T>;
+
+// Rows [begin, end) owned by `rank`, aligned to whole block rows.
+std::pair<size_t, size_t> partition(size_t nrows, size_t block_size, size_t rank, size_t nproc);
 
 // A rank's block of rows [row_begin, row_end) of a sparse matrix, stored in
 // Blocked-ELL format:
