@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <istream>
+#include <ostream>
+#include <span>
 #include <vector>
 
 namespace cgrad {
@@ -40,5 +42,9 @@ private:
     size_t nnz_ = 0;
     bool consumed_ = false;
 };
+
+// Writes `v` as a dense n x 1 Matrix Market array, with enough digits to
+// read the doubles back exactly.
+void mm_write_vector(std::ostream& out, std::span<const double> v);
 
 }  // namespace cgrad

@@ -4,6 +4,9 @@
 #include <format>
 #include <ios>
 #include <istream>
+#include <ostream>
+#include <print>
+#include <span>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -78,4 +81,12 @@ std::vector<cgrad::mm_entry> cgrad::mm_parser::entries(size_t row_begin, size_t 
     }
 
     return entries;
+}
+
+void cgrad::mm_write_vector(std::ostream& out, std::span<const double> v) {
+    std::println(out, "%%MatrixMarket matrix array real general");
+    std::println(out, "{} 1", v.size());
+    for (double x : v) {
+        std::println(out, "{:.17g}", x);
+    }
 }
